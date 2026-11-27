@@ -25,6 +25,11 @@ spring:
     redis:
       host: localhost
       port: 6379
+  cloud:
+    circuitbreaker:
+      bulkhead:
+        resilience4j:
+          enabled: false
 
 management:
   endpoints:
@@ -35,11 +40,12 @@ management:
 seatlock:
   allocation:
     strategy: optimistic          # optimistic | pessimistic | redis
+    redis-lock-ttl: 5s            # only used by the redis strategy
   hold:
-    duration: 5m
-    expiry-check-interval: 10s
-  admission:
-    enabled: false                # switch on once waiting-room-service is built
-    secret: ${ADMISSION_TOKEN_SECRET:local-dev-admission-secret-change-me-0123456789}
+    duration: 5m                  # how long a seat stays held while the user pays
+    expiry-check-interval: 10000  # milliseconds between expiry sweeps
+    expiry-grace: 60s             # wait this long past expiry before releasing (covers in-flight payments)
   payment:
     base-url: http://localhost:8082
+    connect-timeout: 1s
+    read-timeout: 3s

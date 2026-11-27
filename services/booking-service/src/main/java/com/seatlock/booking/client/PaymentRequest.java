@@ -1,0 +1,6 @@
+package com.seatlock.booking.client;
+
+import java.math.BigDecimal;
+
+public record PaymentRequest(Long bookingId, BigDecimal amount) {
+}
