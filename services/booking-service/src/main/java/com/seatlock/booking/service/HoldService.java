@@ -27,16 +27,19 @@ public class HoldService {
     private final EventRepository eventRepository;
     private final BookingRepository bookingRepository;
     private final SeatAllocationStrategy allocationStrategy;
+    private final OutboxService outboxService;
     private final TransactionTemplate transactionTemplate;
     private final SeatLockProperties properties;
     private final Clock clock;
 
     public HoldService(EventRepository eventRepository, BookingRepository bookingRepository,
-                       SeatAllocationStrategy allocationStrategy, TransactionTemplate transactionTemplate,
-                       SeatLockProperties properties, Clock clock) {
+                       SeatAllocationStrategy allocationStrategy, OutboxService outboxService,
+                       TransactionTemplate transactionTemplate, SeatLockProperties properties,
+                       Clock clock) {
         this.eventRepository = eventRepository;
         this.bookingRepository = bookingRepository;
         this.allocationStrategy = allocationStrategy;
+        this.outboxService = outboxService;
         this.transactionTemplate = transactionTemplate;
         this.properties = properties;
         this.clock = clock;
@@ -45,12 +48,10 @@ public class HoldService {
     public BookingResponse hold(String userId, String idempotencyKey, Long eventId, Long seatId) {
         String requestHash = RequestHasher.holdRequest(eventId, seatId);
 
-
         Optional<Booking> existing = bookingRepository.findByUserIdAndIdempotencyKey(userId, idempotencyKey);
         if (existing.isPresent()) {
             return replay(existing.get(), requestHash, idempotencyKey);
         }
-
 
         try {
             Booking booking = transactionTemplate.execute(
@@ -70,14 +71,16 @@ public class HoldService {
             throw new InvalidBookingStateException("Event " + eventId + " is not on sale");
         }
 
-        Seat seat = allocationStrategy.claim(seatId);   // AVAILABLE -> HELD, or SeatUnavailableException
+        Seat seat = allocationStrategy.claim(seatId);
         if (!seat.getEventId().equals(eventId)) {
             throw new ResourceNotFoundException("Seat " + seatId + " does not belong to event " + eventId);
         }
 
         Instant expiresAt = clock.instant().plus(properties.hold().duration());
-        return bookingRepository.saveAndFlush(
+        Booking booking = bookingRepository.saveAndFlush(
                 Booking.hold(eventId, seatId, userId, seat.getPrice(), idempotencyKey, requestHash, expiresAt));
+        outboxService.enqueue(booking);
+        return booking;
     }
 
     private BookingResponse replay(Booking booking, String requestHash, String idempotencyKey) {

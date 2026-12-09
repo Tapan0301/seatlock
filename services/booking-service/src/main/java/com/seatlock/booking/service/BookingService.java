@@ -28,14 +28,17 @@ public class BookingService {
     private final BookingRepository bookingRepository;
     private final SeatRepository seatRepository;
     private final PaymentClient paymentClient;
+    private final OutboxService outboxService;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
 
     public BookingService(BookingRepository bookingRepository, SeatRepository seatRepository,
-                          PaymentClient paymentClient, TransactionTemplate transactionTemplate, Clock clock) {
+                          PaymentClient paymentClient, OutboxService outboxService,
+                          TransactionTemplate transactionTemplate, Clock clock) {
         this.bookingRepository = bookingRepository;
         this.seatRepository = seatRepository;
         this.paymentClient = paymentClient;
+        this.outboxService = outboxService;
         this.transactionTemplate = transactionTemplate;
         this.clock = clock;
     }
@@ -44,14 +47,14 @@ public class BookingService {
         return BookingResponse.from(loadOwned(bookingId, userId));
     }
 
-
     public BookingResponse confirm(Long bookingId, String userId) {
         Booking booking = loadOwned(bookingId, userId);
         if (booking.getStatus() == BookingStatus.CONFIRMED) {
             return BookingResponse.from(booking);
         }
         if (!booking.isPending()) {
-            throw new InvalidBookingStateException("Booking " + bookingId + " is " + booking.getStatus());
+            throw new InvalidBookingStateException("Booking " + bookingId +
+                    " is " + booking.getStatus());
         }
         if (booking.isExpired(clock.instant())) {
             throw new HoldExpiredException(bookingId);
@@ -61,7 +64,8 @@ public class BookingService {
         try {
             payment = paymentClient.charge(booking.getId(), booking.getAmount());
         } catch (PaymentUnavailableException e) {
-            log.warn("Payment for booking {} is unresolved; the expiry sweep will settle it", bookingId, e);
+            log.warn("Payment for booking {} is unresolved; the expiry sweep " +
+                    "will settle it", bookingId, e);
             return BookingResponse.from(booking);
         }
         return BookingResponse.from(settle(bookingId, payment));
@@ -73,7 +77,8 @@ public class BookingService {
             return BookingResponse.from(booking);
         }
         if (!booking.isPending()) {
-            throw new InvalidBookingStateException("Booking " + bookingId + " is " + booking.getStatus());
+            throw new InvalidBookingStateException("Booking " + bookingId +
+                    " is " + booking.getStatus());
         }
         return BookingResponse.from(apply(bookingId, (b, seat) -> {
             b.release("CANCELLED_BY_USER");
@@ -104,13 +109,16 @@ public class BookingService {
         try {
             return transactionTemplate.execute(status -> {
                 Booking booking = bookingRepository.findById(bookingId)
-                        .orElseThrow(() -> new ResourceNotFoundException("Booking " + bookingId + " not found"));
+                        .orElseThrow(() -> new ResourceNotFoundException("Booking " + bookingId +
+                                " not found"));
                 if (!booking.isPending()) {
                     return booking;
                 }
                 Seat seat = seatRepository.findById(booking.getSeatId())
-                        .orElseThrow(() -> new IllegalStateException("Seat " + booking.getSeatId() + " missing"));
+                        .orElseThrow(() -> new IllegalStateException("Seat " + booking.getSeatId() +
+                                " missing"));
                 change.apply(booking, seat);
+                outboxService.enqueue(booking);
                 return booking;
             });
         } catch (OptimisticLockingFailureException e) {
@@ -122,7 +130,8 @@ public class BookingService {
     private Booking loadOwned(Long bookingId, String userId) {
         return bookingRepository.findById(bookingId)
                 .filter(booking -> booking.belongsTo(userId))
-                .orElseThrow(() -> new ResourceNotFoundException("Booking " + bookingId + " not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Booking " + bookingId +
+                        " not found"));
     }
 
     @FunctionalInterface

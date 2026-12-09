@@ -25,6 +25,14 @@ spring:
     redis:
       host: localhost
       port: 6379
+  kafka:
+    bootstrap-servers: localhost:9092
+    producer:
+      acks: all                     # the broker confirms the write before we mark an event as published
+      properties:
+        max.block.ms: 5000          # if Kafka is down, give up after 5 s instead of the default 60 s
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
   cloud:
     circuitbreaker:
       bulkhead:
@@ -45,6 +53,9 @@ seatlock:
     duration: 5m                  # how long a seat stays held while the user pays
     expiry-check-interval: 10000  # milliseconds between expiry sweeps
     expiry-grace: 60s             # wait this long past expiry before releasing (covers in-flight payments)
+  outbox:
+    topic: booking-events
+    relay-interval: 1000          # milliseconds between relay runs
   payment:
     base-url: http://localhost:8082
     connect-timeout: 1s
