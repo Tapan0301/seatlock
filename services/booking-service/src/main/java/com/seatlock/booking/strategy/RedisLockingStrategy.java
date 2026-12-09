@@ -6,6 +6,7 @@ import com.seatlock.booking.exception.ResourceNotFoundException;
 import com.seatlock.booking.exception.SeatUnavailableException;
 import com.seatlock.booking.repository.SeatRepository;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
@@ -57,6 +58,12 @@ public class RedisLockingStrategy implements SeatAllocationStrategy {
         Seat seat = seatRepository.findById(seatId)
                 .orElseThrow(() -> new ResourceNotFoundException("Seat " + seatId + " not found"));
         seat.hold();
-        return seatRepository.saveAndFlush(seat);
+        try {
+            return seatRepository.saveAndFlush(seat);
+        } catch (OptimisticLockingFailureException e) {
+            // Our transaction took its MySQL snapshot before we won the Redis lock, so we may have read a seat
+            // that someone else has since committed. @Version caught it: the seat is taken.
+            throw new SeatUnavailableException(seatId);
+        }
     }
 }
