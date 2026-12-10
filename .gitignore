@@ -11,3 +11,7 @@ Thumbs.db
 *.log
 .env
 desktop.ini
+
+# Frontend
+node_modules/
+frontend/dist/
