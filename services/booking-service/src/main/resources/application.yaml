@@ -5,7 +5,7 @@ spring:
   application:
     name: booking-service
   datasource:
-    url: jdbc:mysql://localhost:3306/booking_db
+    url: jdbc:mysql://localhost:3307/booking_db
     username: booking
     password: booking
     hikari:
